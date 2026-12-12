@@ -53,6 +53,7 @@ wtr add feature/auth                    # Create worktree
 wtr add feature/auth --open             # Create and open terminal with Claude
 wtr add feature/auth --plan "Add JWT"   # Create, open, and start Claude with a plan
 echo "plan" | wtr add feature/x --plan -  # Read plan from stdin
+wtr add feature/auth --plan "Add JWT" --headless  # Run Claude in the background, no terminal
 wtr add feature/auth --base develop     # Branch from develop
 wtr add feature/auth --no-copy          # Skip file copying
 wtr add feature/auth --no-bump          # Skip port bumping
@@ -61,6 +62,8 @@ wtr add feature/auth --no-db            # Skip cloning even if "db": true in con
 wtr add feature/auth --json             # JSON output
 ```
 
+See [Headless sessions](#headless-sessions) for `--headless`.
+
 ### `wtr list`
 
 List all worktrees with path, branch, HEAD, status, and last activity.
@@ -68,13 +71,13 @@ List all worktrees with path, branch, HEAD, status, and last activity.
 ```bash
 wtr list            # Table format (excludes main)
 wtr ls -a           # Include main worktree
-wtr list --json     # JSON output (includes lastCommit)
+wtr list --json     # JSON output (includes lastCommit and session)
 wtr list --porcelain  # Tab-separated for scripting
 ```
 
 ### `wtr status`
 
-Show enriched status: ahead count, diff stats, dirty state, push status, PR info, Claude activity, and last commit.
+Show enriched status: ahead count, diff stats, dirty state, push status, PR info, Claude activity, headless session state, and last commit. For a stopped headless session, the first ~120 characters of its last result are printed under the table.
 
 ```bash
 wtr status            # Table format
@@ -179,8 +182,12 @@ Remove a worktree and optionally delete the branch.
 wtr remove 1                  # Interactive removal
 wtr rm 1 -y                   # Skip confirmation
 wtr remove 1 --delete-branch  # Also delete branch
-wtr remove 1 --force          # Force remove (locked/dirty)
+wtr remove 1 --force          # Force remove (locked/dirty/running session)
 ```
+
+A worktree whose headless Claude session is still running is not removed
+unless `--force` is given; `--force` stops the session first. The session
+state is removed together with the worktree.
 
 ### `wtr clean`
 
@@ -198,10 +205,26 @@ wtr clean --delete-branches   # Also delete the associated branches
 wtr clean --force -y          # Include dirty worktrees, skip confirmation
 ```
 
-Worktrees with uncommitted changes are skipped unless `--force` is given.
+Worktrees with uncommitted changes or a running headless Claude session are
+skipped unless `--force` is given (which stops the session first).
 If a worktree has a managed database, cleanup drops it before removing the
 worktree. A failed database drop preserves the worktree and its tracking file;
 `--force` explicitly permits removal and reports the orphaned database.
+
+### `wtr attach [id]`
+
+Resume the worktree's [headless Claude session](#headless-sessions).
+
+```bash
+wtr attach feature-auth                          # Interactive: claude --resume in the worktree
+wtr attach feature-auth --message "Also add tests"  # Headless, in the background, as a new run
+wtr attach feature-auth --message-file notes.md  # Same, message from a file
+wtr attach feature-auth -m "Continue" --json     # { mode, sessionId, pid, run, log }
+```
+
+Refuses while the session is still running (it prints a `tail -f` hint for the
+log), and errors with `SESSION_NOT_FOUND` when the worktree has no recorded
+session.
 
 ### `wtr completions [shell]`
 
@@ -305,6 +328,53 @@ Add custom exclusions via `portExclusions`:
 }
 ```
 
+## Headless sessions
+
+`wtr add <branch> --plan "…" --headless` (or `--plan-file`) creates the worktree
+as usual, then starts `claude -p` with the plan in the background instead of
+opening a terminal. The session ends by itself when the agent is done, and it
+can be resumed later — headless or interactively — because wtr records its
+session id.
+
+```bash
+wtr add feature/auth --plan "Add JWT auth" --headless   # delegate and forget
+wtr status                                              # Session: running / stopped (+ last result)
+wtr attach feature-auth --message "Also cover refresh"  # continue headless as a new run
+wtr attach feature-auth                                 # step in interactively
+```
+
+- `--headless` needs `--plan` or `--plan-file`, and cannot be combined with
+  `--open`. `--model` is honoured and reused on every resume.
+- Permissions follow `terminal.autoMode`, as for interactive launches: `true`
+  adds `--permission-mode auto`; otherwise Claude's default mode applies, in
+  which a headless run cannot ask for approval, so tools that need it are denied.
+- `CLAUDECODE` is removed from the child environment, so wtr can delegate from
+  inside a Claude Code session.
+- `wtr add --json` reports `session: { sessionId, pid }`; `wtr list --json` and
+  `wtr status --json` report `session: { state, sessionId, runs, lastRunAt,
+  lastResult: { isError, summary } }`, or `null` when there is no session.
+- A session counts as running only while its pid is alive **and** that
+  process's command line is `claude` with this session's id, so a reused pid —
+  even one now owned by another Claude session — is never mistaken for it, nor
+  killed by `--force`.
+
+### Where session state lives
+
+State is kept in the repository's git directory, never in the worktree, so
+target repos get no new files:
+
+```
+<git-common-dir>/wtr/sessions/<worktree-id>/
+├── session.json   # sessionId, cwd, pid, model, runs, startedAt, lastRunAt
+├── runs.jsonl     # one `claude --output-format json` result per run
+├── session.log    # stderr of every run, with a header per run
+└── prompt-<n>.md  # the plan (run 1) and every resume message
+```
+
+`<git-common-dir>` is the main checkout's `.git`, and `<worktree-id>` is git's
+own name for the worktree (`.git/worktrees/<name>`), usually the directory
+name. `wtr remove` and `wtr clean` delete it along with the worktree.
+
 ## JSON Mode & Error Codes
 
 All commands support `--json` for structured output. Errors include machine-readable codes:
@@ -316,7 +386,7 @@ All commands support `--json` for structured output. Errors include machine-read
 }
 ```
 
-**Error codes:** `NOT_GIT_REPOSITORY`, `NOT_INITIALIZED`, `WORKTREE_NOT_FOUND`, `BRANCH_EXISTS`, `BRANCH_NOT_FOUND`, `CANNOT_REMOVE_MAIN`, `WORKTREE_LOCKED`, `GH_NOT_AVAILABLE`, `INSIDE_WORKTREE`, `NOT_INSIDE_WORKTREE`, `EXEC_FAILED`, `SYNC_FAILED`, `IDENTIFIER_REQUIRED`, `INVALID_CONFIG`, `DATABASE_CLONE_FAILED`, `DATABASE_DROP_FAILED`.
+**Error codes:** `NOT_GIT_REPOSITORY`, `NOT_INITIALIZED`, `WORKTREE_NOT_FOUND`, `BRANCH_EXISTS`, `BRANCH_NOT_FOUND`, `CANNOT_REMOVE_MAIN`, `WORKTREE_LOCKED`, `GH_NOT_AVAILABLE`, `INSIDE_WORKTREE`, `NOT_INSIDE_WORKTREE`, `EXEC_FAILED`, `SYNC_FAILED`, `IDENTIFIER_REQUIRED`, `INVALID_CONFIG`, `DATABASE_CLONE_FAILED`, `DATABASE_DROP_FAILED`, `INVALID_ARGUMENTS`, `SESSION_NOT_FOUND`, `SESSION_RUNNING`, `SESSION_START_FAILED`.
 
 `wtr open --json` and `wtr add --json --open/--plan` do not open a terminal.
 Their reported Claude command is built from the same launch specification as
@@ -331,6 +401,7 @@ interactive mode, including `terminal.autoMode` and the selected model.
 - **`wtr current --json`** tells Claude which worktree it's in
 - **`wtr exec <id> <cmd>`** runs commands in worktrees with `WT_*` env vars
 - **`--plan`** flags pipe instructions directly to Claude Code
+- **`--headless`** runs that plan in the background; **`wtr attach`** resumes it
 - **`wtr each`** runs commands across all worktrees
 
 ### Setup
@@ -344,10 +415,13 @@ If you skipped this during init, you can add the following to `~/.claude/CLAUDE.
 Use `wtr` to manage git worktrees for parallel development. Prefer this over
 raw `git worktree` commands. Key commands:
 - `wtr add <branch> --plan "..."` — create worktree and delegate task to Claude (preferred)
+- `wtr add <branch> --plan "..." --headless` — delegate in the background; the session exits when done
 - `wtr add <branch> --open` — create worktree and open terminal with interactive Claude
 - `wtr add <branch>` — create worktree only, no terminal (rarely needed)
+- `wtr add <branch> --db` — clone the local PostgreSQL database for isolated migrations
+- `wtr attach <id>` — resume a headless session interactively, or headless with `--message "..."`
 - `wtr list` — list worktrees
-- `wtr status` — enriched status with branch/commit/PR info
+- `wtr status` — enriched status with branch/commit/PR/session info
 - `wtr remove <id>` — remove a worktree
 - `wtr pr <id>` — create a GitHub PR for a worktree
 All commands support `--json` for structured output.

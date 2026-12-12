@@ -6,6 +6,10 @@ import {
   removeManagedWorktree,
   removeManagedWorktrees,
 } from "../../src/core/lifecycle.js";
+import type {
+  SessionRecord,
+  SessionStore,
+} from "../../src/core/session.js";
 import type { WorktreeInfo } from "../../src/core/worktree.js";
 import { err, ok } from "../../src/utils/result.js";
 
@@ -19,7 +23,32 @@ const worktree: WorktreeInfo = {
   isDetached: false,
 };
 
-const dependencies = (): LifecycleDependencies => ({
+const sessionStore = (
+  record: SessionRecord | null = null,
+  running = false,
+): SessionStore =>
+  ({
+    dir: vi.fn(() => "/repo/.git/wtr/sessions/feature"),
+    load: vi.fn(() => record),
+    isRunning: vi.fn(() => running),
+    stop: vi.fn(async () => true),
+    removeDir: vi.fn(),
+  }) as unknown as SessionStore;
+
+const runningSession: SessionRecord = {
+  sessionId: "abc-123",
+  cwd: worktree.path,
+  pid: 4242,
+  model: null,
+  runs: 1,
+  resultsBeforeRun: 0,
+  startedAt: "2026-01-01T00:00:00.000Z",
+  lastRunAt: "2026-01-01T00:00:00.000Z",
+};
+
+const dependencies = (
+  sessions: SessionStore = sessionStore(),
+): LifecycleDependencies => ({
   ...defaultLifecycleDependencies,
   readEnvFiles: vi.fn(() => []),
   findDatabaseUrl: vi.fn(() => ({
@@ -37,6 +66,7 @@ const dependencies = (): LifecycleDependencies => ({
   readWorktreeDb: vi.fn(() => "template_wtr_feature_test"),
   getMainWorktreePath: vi.fn(async () => ok("/repo/main")),
   removeWorktree: vi.fn(async () => ok(undefined)),
+  openSessionStore: vi.fn(async () => sessions),
 });
 
 describe("cloneDatabaseForWorktree", () => {
@@ -160,5 +190,55 @@ describe("removeManagedWorktree", () => {
     );
     expect(results.map((result) => result.ok)).toEqual([false, true]);
     expect(deps.removeWorktree).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses to remove a worktree whose Claude session is running", async () => {
+    const sessions = sessionStore(runningSession, true);
+    const deps = dependencies(sessions);
+    const result = await removeManagedWorktree(
+      { worktree, force: false },
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("SESSION_RUNNING");
+    expect(sessions.stop).not.toHaveBeenCalled();
+    expect(deps.dropDatabase).not.toHaveBeenCalled();
+    expect(deps.removeWorktree).not.toHaveBeenCalled();
+    expect(sessions.removeDir).not.toHaveBeenCalled();
+  });
+
+  it("stops a running session on --force and removes its state", async () => {
+    const sessions = sessionStore(runningSession, true);
+    const deps = dependencies(sessions);
+    vi.mocked(deps.readWorktreeDb).mockReturnValue(undefined);
+    const result = await removeManagedWorktree({ worktree, force: true }, deps);
+    expect(sessions.stop).toHaveBeenCalledWith(runningSession);
+    expect(sessions.removeDir).toHaveBeenCalledWith(
+      "/repo/.git/wtr/sessions/feature",
+    );
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        path: worktree.path,
+        branch: worktree.branch,
+        removed: true,
+        sessionStopped: true,
+      },
+    });
+  });
+
+  it("keeps session state when the worktree removal fails", async () => {
+    const sessions = sessionStore({ ...runningSession, pid: null });
+    const deps = dependencies(sessions);
+    vi.mocked(deps.readWorktreeDb).mockReturnValue(undefined);
+    vi.mocked(deps.removeWorktree).mockResolvedValue(
+      err(new Error("dirty")),
+    );
+    const result = await removeManagedWorktree(
+      { worktree, force: false },
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    expect(sessions.removeDir).not.toHaveBeenCalled();
   });
 });

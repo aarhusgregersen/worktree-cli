@@ -13,6 +13,9 @@ import {
   prepareLaunchSpec,
 } from "../core/launch.js";
 import { cloneDatabaseForWorktree } from "../core/lifecycle.js";
+import { resolvePlanText } from "../core/plan.js";
+import { claudeEnv, openSessionStore } from "../core/session.js";
+import { buildWorktreeEnv } from "../core/terminal.js";
 import {
   addWorktree,
   isInsideWorktree,
@@ -44,11 +47,13 @@ interface AddJsonResult {
   readonly database?: { readonly name: string; readonly template: string };
   readonly command?: string;
   readonly planPath?: string;
+  readonly session?: { readonly sessionId: string; readonly pid: number };
 }
 
 interface AddOutcome {
   readonly result: AddJsonResult;
   readonly launch?: LaunchSpec;
+  readonly sessionLog?: string;
 }
 
 export const createAddCommand = (): Command =>
@@ -83,11 +88,25 @@ export const createAddCommand = (): Command =>
       "--model <name>",
       "Model for the new Claude Code session (e.g. sonnet, opus, haiku)",
     )
+    .option(
+      "--headless",
+      "Run Claude with the plan in the background (no terminal); the session exits when done and can be resumed with `wtr attach`",
+    )
     .option("--json", "Output as JSON")
     .action(async (branch: string, pathArg: string | undefined, options) => {
       await runCliAction<AddOutcome>({
         json: options.json ?? false,
         action: async (reporter) => {
+          if (options.headless && !options.plan && !options.planFile) {
+            throw new CliError("--headless requires --plan or --plan-file", {
+              code: ErrorCode.INVALID_ARGUMENTS,
+            });
+          }
+          if (options.headless && options.open) {
+            throw new CliError("--headless cannot be combined with --open", {
+              code: ErrorCode.INVALID_ARGUMENTS,
+            });
+          }
           requireGitRepository();
           const repoRoot = await requireRepoRoot();
           const mainWorktreePath = unwrapCli(await getMainWorktreePath());
@@ -238,9 +257,41 @@ export const createAddCommand = (): Command =>
             }
           }
 
-          const shouldLaunch = Boolean(
-            options.open || options.plan || options.planFile,
-          );
+          const sessions = await openSessionStore();
+          const stale = sessions.load(worktreePath);
+          if (!stale || !sessions.isRunning(stale)) {
+            sessions.removeDir(sessions.dir(worktreePath));
+          }
+
+          let session: AddJsonResult["session"];
+          let sessionLog: string | undefined;
+          if (options.headless) {
+            progress.start("Starting headless Claude session");
+            const started = sessions.start({
+              worktreePath,
+              prompt: await resolvePlanText({
+                plan: options.plan,
+                planFile: options.planFile,
+              }),
+              model: options.model ?? null,
+              autoMode: config.terminal.autoMode,
+              env: claudeEnv(
+                process.env,
+                buildWorktreeEnv({ path: worktreePath, branch }),
+              ),
+            });
+            if (!started.ok) throw started.error;
+            progress.stop(pc.green("Claude session started"));
+            session = {
+              sessionId: started.value.sessionId,
+              pid: started.value.pid,
+            };
+            sessionLog = sessions.logPath(worktreePath);
+          }
+
+          const shouldLaunch =
+            !options.headless &&
+            Boolean(options.open || options.plan || options.planFile);
           const launch = shouldLaunch
             ? await prepareLaunchSpec({
                 cwd: worktreePath,
@@ -269,12 +320,26 @@ export const createAddCommand = (): Command =>
               ...(database ? { database } : {}),
               ...(launch?.command ? { command: launch.command } : {}),
               ...(launch?.planPath ? { planPath: launch.planPath } : {}),
+              ...(session ? { session } : {}),
             },
             launch,
+            sessionLog,
           };
         },
         renderJson: ({ result }) => result,
-        renderHuman: ({ result, launch }, reporter) => {
+        renderHuman: ({ result, launch, sessionLog }, reporter) => {
+          if (result.session) {
+            reporter.info(
+              `Headless Claude session ${result.session.sessionId} (pid ${result.session.pid})`,
+            );
+            reporter.info(`Follow it: tail -f ${sessionLog}`);
+            reporter.info(
+              "Check it with `wtr status`; resume it with `wtr attach`.",
+            );
+            reporter.info(
+              "HANDOFF: Do NOT continue working on the delegated task in this session.",
+            );
+          }
           if (launch?.handoff) {
             reporter.info("Opened terminal with Claude Code");
             reporter.info(

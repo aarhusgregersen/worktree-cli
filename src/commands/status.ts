@@ -8,6 +8,7 @@ import {
   getLastCommitDate,
 } from "../core/branch.js";
 import { type PrInfo, getPrsForBranches } from "../core/gh.js";
+import { type SessionSummary, openSessionStore } from "../core/session.js";
 import {
   type DiffStat,
   getClaudeCwds,
@@ -31,8 +32,16 @@ interface StatusItem {
   readonly pushed: boolean;
   readonly pr: PrInfo | null;
   readonly claude: boolean;
+  readonly session: SessionSummary | null;
   readonly lastCommit: string;
 }
+
+const formatSession = (session: SessionSummary | null): string => {
+  if (!session) return pc.dim("--");
+  if (session.state === "running") return pc.green("running");
+  if (session.lastResult?.isError) return pc.red("stopped (error)");
+  return pc.dim("stopped");
+};
 
 const PR_CACHE_MAX_AGE_MS = 60_000;
 
@@ -58,7 +67,7 @@ export const createStatusCommand = (): Command =>
           const branches = worktrees.flatMap((worktree) =>
             !worktree.isMain && worktree.branch ? [worktree.branch] : [],
           );
-          const [defaultBranch, claudeCwds, prs] = await Promise.all([
+          const [defaultBranch, claudeCwds, prs, sessions] = await Promise.all([
             getDefaultBranch(),
             getClaudeCwds(),
             options.pr !== false
@@ -66,6 +75,7 @@ export const createStatusCommand = (): Command =>
                   maxAgeMs: options.refresh ? 0 : PR_CACHE_MAX_AGE_MS,
                 })
               : new Map<string, PrInfo | null>(),
+            openSessionStore(),
           ]);
           return Promise.all(
             worktrees.map(async (worktree): Promise<StatusItem> => {
@@ -82,6 +92,7 @@ export const createStatusCommand = (): Command =>
                   pushed: false,
                   pr: null,
                   claude: false,
+                  session: null,
                   lastCommit: "",
                 };
               }
@@ -105,6 +116,7 @@ export const createStatusCommand = (): Command =>
                 pushed,
                 pr: prs.get(worktree.branch) ?? null,
                 claude: isClaudeActive(claudeCwds, worktree.path),
+                session: sessions.summary(worktree.path),
                 lastCommit,
               };
             }),
@@ -125,6 +137,7 @@ export const createStatusCommand = (): Command =>
               pc.bold("Pushed"),
               pc.bold("PR"),
               pc.bold("Claude"),
+              pc.bold("Session"),
               pc.bold("Activity"),
             ],
             style: { head: [], border: ["dim"] },
@@ -143,10 +156,22 @@ export const createStatusCommand = (): Command =>
                 ? `#${item.pr.number} ${item.pr.state.toLowerCase()}`
                 : pc.dim("--"),
               item.claude ? pc.green("Active") : pc.dim("--"),
+              formatSession(item.session),
               item.lastCommit || pc.dim("--"),
             ]);
           });
           console.log(table.toString());
+          items.forEach((item, index) => {
+            if (item.session?.state !== "stopped" || !item.session.lastResult) {
+              return;
+            }
+            const marker = item.session.lastResult.isError
+              ? pc.red("✗")
+              : pc.green("✓");
+            console.log(
+              `${pc.dim(`#${index + 1}`)} ${marker} ${item.session.lastResult.summary}`,
+            );
+          });
         },
       });
     });

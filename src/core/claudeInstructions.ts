@@ -7,11 +7,13 @@ export const CLAUDE_MD_SNIPPET = `## wtr (worktree-cli)
 Use \`wtr\` to manage git worktrees for parallel development. Prefer this over
 raw \`git worktree\` commands. Key commands:
 - \`wtr add <branch> --plan "..."\` — create worktree and delegate task to Claude (preferred)
+- \`wtr add <branch> --plan "..." --headless\` — delegate in the background; the session exits when done
 - \`wtr add <branch> --open\` — create worktree and open terminal with interactive Claude
 - \`wtr add <branch>\` — create worktree only, no terminal (rarely needed)
 - \`wtr add <branch> --db\` — clone the local PostgreSQL database for isolated migrations
+- \`wtr attach <id>\` — resume a headless session interactively, or headless with \`--message "..."\`
 - \`wtr list\` — list worktrees
-- \`wtr status\` — enriched status with branch/commit/PR info
+- \`wtr status\` — enriched status with branch/commit/PR/session info
 - \`wtr remove <id>\` — remove a worktree
 - \`wtr pr <id>\` — create a GitHub PR for a worktree
 All commands support \`--json\` for structured output.`;
