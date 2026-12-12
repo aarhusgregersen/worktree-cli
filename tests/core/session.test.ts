@@ -22,6 +22,8 @@ import {
   worktreeSessionKey,
 } from "../../src/core/session.js";
 
+const SESSION_ID = "11111111-2222-3333-4444-555555555555";
+
 let root: string;
 let commonDir: string;
 let worktreePath: string;
@@ -29,9 +31,9 @@ let processes: Map<number, string>;
 let nextPid: number;
 
 const system = (): SessionSystem => ({
-  spawnDetached: vi.fn(() => {
+  spawnDetached: vi.fn((request) => {
     const pid = nextPid++;
-    processes.set(pid, "claude -p --session-id");
+    processes.set(pid, `claude ${request.args.join(" ")}`);
     return pid;
   }),
   spawnInteractive: vi.fn(async (_request, onStart) => {
@@ -153,6 +155,7 @@ describe("session store", () => {
         pid: 1000,
         model: "sonnet",
         runs: 1,
+        resultsBeforeRun: 0,
         startedAt: "2026-12-12T10:00:00.000Z",
         lastRunAt: "2026-12-12T10:00:00.000Z",
       },
@@ -224,6 +227,13 @@ describe("session store", () => {
     expect(store.summary(worktreePath)?.state).toBe("stopped");
   });
 
+  it("does not trust a reused pid that is another claude session", () => {
+    const store = createSessionStore(commonDir, system());
+    start(store);
+    processes.set(1000, "claude --resume 99999999-0000-0000-0000-000000000000");
+    expect(store.summary(worktreePath)?.state).toBe("stopped");
+  });
+
   it("ignores a record left by a different worktree path", () => {
     const store = createSessionStore(commonDir, system());
     start(store);
@@ -232,6 +242,26 @@ describe("session store", () => {
     writeFileSync(record, JSON.stringify({ ...stale, cwd: "/elsewhere" }));
     expect(store.load(worktreePath)).toBeNull();
     expect(store.summary(worktreePath)).toBeNull();
+  });
+
+  it("reports a later run's result after an earlier run produced none", () => {
+    const store = createSessionStore(commonDir, system());
+    start(store);
+    processes.clear();
+    expect(store.summary(worktreePath)?.lastResult?.isError).toBe(true);
+
+    const resumed = store.resume({
+      worktreePath,
+      message: "retry",
+      autoMode: true,
+      env: { PATH: "/bin" },
+    });
+    expect(resumed.ok).toBe(true);
+    finishRun(store, { is_error: false, result: "Done" });
+    expect(store.summary(worktreePath)?.lastResult).toEqual({
+      isError: false,
+      summary: "Done",
+    });
   });
 
   it("resumes headless with the same session id and appends a run", () => {
@@ -357,7 +387,7 @@ describe("session store", () => {
     expect(sys.kill).toHaveBeenCalledWith(1000, "SIGTERM");
     expect(sys.kill).not.toHaveBeenCalledWith(1000, "SIGKILL");
 
-    processes.set(1000, "claude");
+    processes.set(1000, `claude -p --session-id ${SESSION_ID}`);
     vi.mocked(sys.kill).mockImplementation(() => undefined);
     await store.stop(started.value);
     expect(sys.kill).toHaveBeenCalledWith(1000, "SIGKILL");

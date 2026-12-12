@@ -41,6 +41,7 @@ const runningSession: SessionRecord = {
   pid: 4242,
   model: null,
   runs: 1,
+  resultsBeforeRun: 0,
   startedAt: "2026-01-01T00:00:00.000Z",
   lastRunAt: "2026-01-01T00:00:00.000Z",
 };

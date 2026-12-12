@@ -22,6 +22,7 @@ export interface SessionRecord {
   readonly pid: number | null;
   readonly model: string | null;
   readonly runs: number;
+  readonly resultsBeforeRun: number;
   readonly startedAt: string;
   readonly lastRunAt: string;
 }
@@ -264,10 +265,13 @@ export const createSessionStore = (
     }
   };
 
-  // A pid alone can be reused by an unrelated process once Claude exits.
-  const isRunning = (record: SessionRecord): boolean =>
-    record.pid !== null &&
-    (system.processCommand(record.pid)?.includes("claude") ?? false);
+  // Every launch passes the session id in argv, so it tells this session's
+  // process apart from an unrelated claude that later reuses the pid.
+  const isRunning = (record: SessionRecord): boolean => {
+    if (record.pid === null) return false;
+    const command = system.processCommand(record.pid) ?? "";
+    return command.includes("claude") && command.includes(record.sessionId);
+  };
 
   const readRuns = (worktreePath: string): string[] => {
     try {
@@ -284,7 +288,7 @@ export const createSessionStore = (
     running: boolean,
   ): SessionSummary["lastResult"] => {
     const lines = readRuns(record.cwd);
-    if (!running && lines.length < record.runs) {
+    if (!running && lines.length <= record.resultsBeforeRun) {
       return {
         isError: true,
         summary: summarize(
@@ -337,6 +341,11 @@ export const createSessionStore = (
     const run = record.runs + 1;
     const promptPath = join(sessionDir, `prompt-${run}.md`);
     writeFileSync(promptPath, prompt);
+    const runs = runsPath(record.cwd);
+    if (existsSync(runs) && !readFileSync(runs, "utf-8").endsWith("\n")) {
+      appendFileSync(runs, "\n");
+    }
+    const resultsBeforeRun = readRuns(record.cwd).length;
     appendFileSync(
       logPath(record.cwd),
       `--- run ${run} ${system.now().toISOString()} ---\n`,
@@ -352,7 +361,7 @@ export const createSessionStore = (
       cwd: record.cwd,
       env: options.env,
       stdinPath: promptPath,
-      stdoutPath: runsPath(record.cwd),
+      stdoutPath: runs,
       stderrPath: logPath(record.cwd),
     });
     if (pid === undefined) {
@@ -366,6 +375,7 @@ export const createSessionStore = (
       ...record,
       pid,
       runs: run,
+      resultsBeforeRun,
       lastRunAt: system.now().toISOString(),
     };
     save(launched);
@@ -413,6 +423,7 @@ export const createSessionStore = (
           pid: null,
           model,
           runs: 0,
+          resultsBeforeRun: 0,
           startedAt: now,
           lastRunAt: now,
         },

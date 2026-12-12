@@ -353,8 +353,10 @@ wtr attach feature-auth                                 # step in interactively
 - `wtr add --json` reports `session: { sessionId, pid }`; `wtr list --json` and
   `wtr status --json` report `session: { state, sessionId, runs, lastRunAt,
   lastResult: { isError, summary } }`, or `null` when there is no session.
-- A session counts as running only while its pid is alive **and** that process
-  is `claude`, so a reused pid is not mistaken for it.
+- A session counts as running only while its pid is alive **and** that
+  process's command line is `claude` with this session's id, so a reused pid —
+  even one now owned by another Claude session — is never mistaken for it, nor
+  killed by `--force`.
 
 ### Where session state lives
 

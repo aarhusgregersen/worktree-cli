@@ -259,7 +259,7 @@ export const createAddCommand = (): Command =>
 
           const sessions = await openSessionStore();
           const stale = sessions.load(worktreePath);
-          if (stale && !sessions.isRunning(stale)) {
+          if (!stale || !sessions.isRunning(stale)) {
             sessions.removeDir(sessions.dir(worktreePath));
           }
 
