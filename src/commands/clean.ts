@@ -12,6 +12,7 @@ import {
 import { CliCancelled } from "../core/errors.js";
 import { getPrsForBranches } from "../core/gh.js";
 import { removeManagedWorktrees } from "../core/lifecycle.js";
+import { openSessionStore } from "../core/session.js";
 import { hasUncommittedChanges } from "../core/status.js";
 import { pruneWorktrees } from "../core/worktree.js";
 import { formatBranch } from "../output/formatter.js";
@@ -23,6 +24,7 @@ interface MergedCandidate {
   readonly branch: string;
   readonly reason: string;
   readonly dirty: boolean;
+  readonly sessionRunning: boolean;
   readonly worktree: Awaited<ReturnType<typeof requireWorktrees>>[number];
 }
 
@@ -36,6 +38,7 @@ interface CleanResult {
     readonly database?: string;
     readonly databaseDropped?: boolean;
     readonly orphanedDatabase?: string;
+    readonly sessionStopped?: boolean;
   }[];
   readonly skipped: readonly {
     readonly path: string;
@@ -66,7 +69,7 @@ export const createCleanCommand = (): Command =>
     .option("--delete-branches", "Also delete associated branches")
     .option(
       "-f, --force",
-      "Force removal even if dirty or database cleanup fails",
+      "Force removal even if dirty, a Claude session is running (stops it), or database cleanup fails",
     )
     .option("--dry-run", "Show what would be cleaned without doing it")
     .option("-y, --yes", "Skip confirmation prompt")
@@ -100,6 +103,7 @@ export const createCleanCommand = (): Command =>
 
             progress.start("Checking worktrees");
             const defaultBranch = await getDefaultBranch();
+            const sessions = await openSessionStore();
             const nonMain = (await requireWorktrees()).filter(
               (worktree) => !worktree.isMain && worktree.branch,
             );
@@ -130,11 +134,14 @@ export const createCleanCommand = (): Command =>
                   );
                 }
                 if (!merged && !prMerged) return null;
+                const session = sessions.load(worktree.path);
                 return {
                   path: worktree.path,
                   branch,
                   reason: prMerged ? "PR merged" : "branch merged",
                   dirty: status.ok ? status.value.dirty : true,
+                  sessionRunning:
+                    session !== null && sessions.isRunning(session),
                   worktree,
                 };
               }),
@@ -145,18 +152,20 @@ export const createCleanCommand = (): Command =>
             progress.stop("Checked");
           }
 
+          const blocked = (candidate: MergedCandidate) =>
+            candidate.dirty || candidate.sessionRunning;
           const removable = candidates.filter(
-            (candidate) => !candidate.dirty || options.force,
+            (candidate) => !blocked(candidate) || options.force,
           );
           const skipped = options.force
             ? []
-            : candidates
-                .filter((candidate) => candidate.dirty)
-                .map((candidate) => ({
-                  path: candidate.path,
-                  branch: candidate.branch,
-                  reason: "uncommitted changes",
-                }));
+            : candidates.filter(blocked).map((candidate) => ({
+                path: candidate.path,
+                branch: candidate.branch,
+                reason: candidate.dirty
+                  ? "uncommitted changes"
+                  : "Claude session running",
+              }));
 
           if (
             reporter.interactive &&
@@ -245,6 +254,7 @@ export const createCleanCommand = (): Command =>
               ...(result.value.orphanedDatabase
                 ? { orphanedDatabase: result.value.orphanedDatabase }
                 : {}),
+              ...(result.value.sessionStopped ? { sessionStopped: true } : {}),
             });
           }
           if (removable.length > 0) {
@@ -288,7 +298,7 @@ export const createCleanCommand = (): Command =>
           }
           if (result.skipped.length > 0) {
             reporter.warning(
-              `${result.skipped.length} worktree(s) were skipped because they have uncommitted changes.`,
+              `${result.skipped.length} worktree(s) were skipped (uncommitted changes or a running Claude session). Use --force to remove them anyway.`,
             );
           }
           if (result.dryRun) reporter.outro("Dry run complete");

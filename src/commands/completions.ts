@@ -11,14 +11,14 @@ _wtr_completions() {
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
-  commands="init add list remove open status diff pr clean current cd exec each sync completions"
+  commands="init add attach list remove open status diff pr clean current cd exec each sync completions"
 
   case "\${prev}" in
     wtr)
       COMPREPLY=( $(compgen -W "\${commands}" -- "\${cur}") )
       return 0
       ;;
-    cd|exec|remove|rm|open|diff|pr|sync)
+    cd|exec|remove|rm|open|attach|diff|pr|sync)
       local worktrees
       worktrees=$(wtr list --porcelain 2>/dev/null | awk -F'\\t' '{print $2}')
       COMPREPLY=( $(compgen -W "\${worktrees}" -- "\${cur}") )
@@ -53,6 +53,7 @@ _wtr() {
   commands=(
     'init:Initialize wtr for this repository'
     'add:Create a new worktree'
+    'attach:Resume the Claude session of a worktree'
     'list:List all worktrees'
     'remove:Remove a worktree'
     'open:Open a worktree in a new terminal window'
@@ -84,6 +85,13 @@ _wtr() {
         cd|exec|remove|rm|open|diff|pr|sync)
           _wtr_worktrees
           ;;
+        attach)
+          _arguments \\
+            '(-m --message)'{-m,--message}'[Resume headless with a message]:text' \\
+            '--message-file[Resume headless with a message from a file]:file:_files' \\
+            '--json[JSON output]' \\
+            '1:worktree:_wtr_worktrees'
+          ;;
         add)
           _arguments \\
             '-b[Create new branch]' \\
@@ -96,6 +104,7 @@ _wtr() {
             '--plan[Plan text]:text' \\
             '--plan-file[Plan file]:file:_files' \\
             '--model[Model for Claude session]:model' \\
+            '--headless[Run Claude with the plan in the background]' \\
             '--json[JSON output]'
           ;;
         completions)
@@ -114,7 +123,7 @@ _wtr`;
 const FISH_COMPLETIONS = `# wtr fish completions
 # Install: wtr completions fish > ~/.config/fish/completions/wtr.fish
 
-set -l commands init add list remove open status diff pr clean current cd exec each sync completions
+set -l commands init add attach list remove open status diff pr clean current cd exec each sync completions
 
 # Disable file completions by default
 complete -c wtr -f
@@ -122,6 +131,7 @@ complete -c wtr -f
 # Commands
 complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a init -d "Initialize wtr for this repository"
 complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a add -d "Create a new worktree"
+complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a attach -d "Resume the Claude session of a worktree"
 complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a list -d "List all worktrees"
 complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a remove -d "Remove a worktree"
 complete -c wtr -n "not __fish_seen_subcommand_from $commands" -a open -d "Open a worktree in a new terminal window"
@@ -141,7 +151,11 @@ function __wtr_worktrees
   wtr list --porcelain 2>/dev/null | awk -F'\\t' '{print $2}'
 end
 
-complete -c wtr -n "__fish_seen_subcommand_from cd exec remove open diff pr sync" -a "(__wtr_worktrees)"
+complete -c wtr -n "__fish_seen_subcommand_from cd exec remove open attach diff pr sync" -a "(__wtr_worktrees)"
+
+complete -c wtr -n "__fish_seen_subcommand_from add" -l headless -d "Run Claude with the plan in the background"
+complete -c wtr -n "__fish_seen_subcommand_from attach" -s m -l message -r -d "Resume headless with a message"
+complete -c wtr -n "__fish_seen_subcommand_from attach" -l message-file -r -F -d "Resume headless with a message from a file"
 
 # Completions subcommand
 complete -c wtr -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"

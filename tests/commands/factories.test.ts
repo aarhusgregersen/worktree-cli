@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAddCommand } from "../../src/commands/add.js";
+import { createAttachCommand } from "../../src/commands/attach.js";
 import { createCdCommand } from "../../src/commands/cd.js";
 import { createCleanCommand } from "../../src/commands/clean.js";
 import { createCompletionsCommand } from "../../src/commands/completions.js";
@@ -21,6 +22,7 @@ describe("command factories", () => {
   it("creates every command family without singleton state", () => {
     const factories = [
       ["add", createAddCommand],
+      ["attach", createAttachCommand],
       ["cd", createCdCommand],
       ["clean", createCleanCommand],
       ["completions", createCompletionsCommand],
@@ -55,6 +57,7 @@ describe("command factories", () => {
       "list",
       "remove",
       "open",
+      "attach",
       "status",
       "diff",
       "pr",

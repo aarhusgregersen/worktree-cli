@@ -15,6 +15,7 @@ import {
 import { readEnvFiles, restoreEnvDirectory } from "./envDocument.js";
 import { CliError, ErrorCode } from "./errors.js";
 import { getMainWorktreePath } from "./git.js";
+import { type SessionStore, openSessionStore } from "./session.js";
 import { type WorktreeInfo, removeWorktree } from "./worktree.js";
 
 export interface LifecycleDependencies {
@@ -30,6 +31,7 @@ export interface LifecycleDependencies {
   readonly writeWorktreeDb: typeof writeWorktreeDb;
   readonly readEnvFiles: typeof readEnvFiles;
   readonly restoreEnvDirectory: typeof restoreEnvDirectory;
+  readonly openSessionStore: () => Promise<SessionStore>;
 }
 
 export const defaultLifecycleDependencies: LifecycleDependencies = {
@@ -45,6 +47,7 @@ export const defaultLifecycleDependencies: LifecycleDependencies = {
   writeWorktreeDb,
   readEnvFiles,
   restoreEnvDirectory,
+  openSessionStore: () => openSessionStore(),
 };
 
 export interface DatabaseCloneResult {
@@ -162,6 +165,7 @@ export interface ManagedWorktreeRemovalResult {
   readonly database?: string;
   readonly databaseDropped?: boolean;
   readonly orphanedDatabase?: string;
+  readonly sessionStopped?: boolean;
 }
 
 export const removeManagedWorktree = async (
@@ -172,6 +176,25 @@ export const removeManagedWorktree = async (
   },
   dependencies: LifecycleDependencies = defaultLifecycleDependencies,
 ): Promise<Result<ManagedWorktreeRemovalResult, CliError>> => {
+  const sessions = await dependencies.openSessionStore();
+  const session = sessions.load(options.worktree.path);
+  const sessionDir = sessions.dir(options.worktree.path);
+  let sessionStopped = false;
+  if (session && sessions.isRunning(session)) {
+    if (!options.force) {
+      return err(
+        new CliError(
+          `A Claude session is still running in ${options.worktree.path} (pid ${session.pid}). Use --force to stop it and remove the worktree.`,
+          {
+            code: ErrorCode.SESSION_RUNNING,
+            details: { pid: session.pid, path: options.worktree.path },
+          },
+        ),
+      );
+    }
+    sessionStopped = await sessions.stop(session);
+  }
+
   const database = dependencies.readWorktreeDb(options.worktree.path);
   let databaseDropped: boolean | undefined;
   let orphanedDatabase: string | undefined;
@@ -210,6 +233,7 @@ export const removeManagedWorktree = async (
   if (!removed.ok) {
     return err(new CliError(removed.error.message, { cause: removed.error }));
   }
+  sessions.removeDir(sessionDir);
 
   return ok({
     path: options.worktree.path,
@@ -217,6 +241,7 @@ export const removeManagedWorktree = async (
     removed: true,
     ...(database ? { database, databaseDropped } : {}),
     ...(orphanedDatabase ? { orphanedDatabase } : {}),
+    ...(sessionStopped ? { sessionStopped } : {}),
   });
 };
 

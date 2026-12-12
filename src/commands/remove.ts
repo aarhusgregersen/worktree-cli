@@ -9,6 +9,7 @@ import {
 } from "../core/branch.js";
 import { CliCancelled, CliError, ErrorCode } from "../core/errors.js";
 import { removeManagedWorktree } from "../core/lifecycle.js";
+import { openSessionStore } from "../core/session.js";
 import { formatBranch, formatPath } from "../output/formatter.js";
 import { confirmDestructive } from "../prompts/interactive.js";
 import {
@@ -25,7 +26,10 @@ export const createRemoveCommand = (): Command =>
       "[path-or-id]",
       "Worktree path, directory name, or # from `wtr ls`",
     )
-    .option("-f, --force", "Force removal even with uncommitted changes")
+    .option(
+      "-f, --force",
+      "Force removal even with uncommitted changes or a running Claude session (stops it)",
+    )
     .option("--delete-branch", "Also delete the associated branch")
     .option("-y, --yes", "Skip confirmation prompt")
     .option("--json", "Output as JSON")
@@ -50,6 +54,21 @@ export const createRemoveCommand = (): Command =>
             });
           }
 
+          const sessions = await openSessionStore();
+          const session = sessions.load(worktree.path);
+          if (session && sessions.isRunning(session) && !options.force) {
+            throw new CliError(
+              `A Claude session is still running in ${worktree.path} (pid ${session.pid}). Use --force to stop it and remove the worktree.`,
+              {
+                code: ErrorCode.SESSION_RUNNING,
+                details: {
+                  pid: session.pid,
+                  log: sessions.logPath(worktree.path),
+                },
+              },
+            );
+          }
+
           reporter.intro("wtr remove");
           if (reporter.interactive && !options.yes) {
             const confirmed = await confirmDestructive(
@@ -72,6 +91,9 @@ export const createRemoveCommand = (): Command =>
           });
           if (!removed.ok) throw removed.error;
           progress.stop(pc.green("Worktree removed"));
+          if (removed.value.sessionStopped) {
+            reporter.info("Stopped the running Claude session");
+          }
           if (removed.value.orphanedDatabase) {
             reporter.warning(
               `Database ${removed.value.orphanedDatabase} could not be dropped and is now orphaned.`,

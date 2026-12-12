@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { runCliAction } from "../cliRuntime.js";
 import { getLastCommitDate } from "../core/branch.js";
+import { openSessionStore } from "../core/session.js";
 import { renderWorktreeTable } from "../output/table.js";
 import { requireGitRepository, requireWorktrees } from "./shared.js";
 
@@ -27,14 +28,16 @@ export const createListCommand = (): Command =>
               relative: await getLastCommitDate("%cr", worktree.path),
             })),
           );
-          return { worktrees, filtered, commitDates };
+          const sessions = options.json ? await openSessionStore() : undefined;
+          return { worktrees, filtered, commitDates, sessions };
         },
-        renderJson: ({ filtered, commitDates }) =>
+        renderJson: ({ filtered, commitDates, sessions }) =>
           filtered.map((worktree) => ({
             ...worktree,
             lastCommit:
               commitDates.find((date) => date.path === worktree.path)?.iso ??
               "",
+            session: sessions?.summary(worktree.path) ?? null,
           })),
         renderHuman: ({ worktrees, filtered, commitDates }) => {
           if (options.porcelain) {

@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import packageJson from "../package.json" with { type: "json" };
 import { createAddCommand } from "./commands/add.js";
+import { createAttachCommand } from "./commands/attach.js";
 import { createCdCommand } from "./commands/cd.js";
 import { createCleanCommand } from "./commands/clean.js";
 import { createCompletionsCommand } from "./commands/completions.js";
@@ -23,6 +24,7 @@ const commandFactories = [
   createListCommand,
   createRemoveCommand,
   createOpenCommand,
+  createAttachCommand,
   createStatusCommand,
   createDiffCommand,
   createPrCommand,
