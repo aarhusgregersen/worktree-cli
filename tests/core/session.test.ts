@@ -19,6 +19,7 @@ import {
   buildInteractiveResumeArgs,
   claudeEnv,
   createSessionStore,
+  resolveHeadless,
   worktreeSessionKey,
 } from "../../src/core/session.js";
 
@@ -399,5 +400,69 @@ describe("session store", () => {
     const dir = store.dir(worktreePath);
     store.removeDir(dir);
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("resolveHeadless", () => {
+  const agent = { CLAUDECODE: "1" };
+
+  it("defaults to headless for a plan when an agent is the caller", () => {
+    expect(
+      resolveHeadless({
+        headless: undefined,
+        open: undefined,
+        hasPlan: true,
+        env: agent,
+      }),
+    ).toBe(true);
+  });
+
+  it("stays interactive for a human caller", () => {
+    expect(
+      resolveHeadless({
+        headless: undefined,
+        open: undefined,
+        hasPlan: true,
+        env: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("stays interactive without a plan or with --open", () => {
+    expect(
+      resolveHeadless({
+        headless: undefined,
+        open: undefined,
+        hasPlan: false,
+        env: agent,
+      }),
+    ).toBe(false);
+    expect(
+      resolveHeadless({
+        headless: undefined,
+        open: true,
+        hasPlan: true,
+        env: agent,
+      }),
+    ).toBe(false);
+  });
+
+  it("lets an explicit flag win", () => {
+    expect(
+      resolveHeadless({
+        headless: false,
+        open: undefined,
+        hasPlan: true,
+        env: agent,
+      }),
+    ).toBe(false);
+    expect(
+      resolveHeadless({
+        headless: true,
+        open: undefined,
+        hasPlan: true,
+        env: {},
+      }),
+    ).toBe(true);
   });
 });

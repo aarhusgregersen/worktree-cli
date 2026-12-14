@@ -151,6 +151,19 @@ export const claudeEnv = (
   return env;
 };
 
+// Claude Code sets CLAUDECODE=1 in every shell it runs, so wtr knows an agent called it.
+export const isAgentCaller = (env: NodeJS.ProcessEnv): boolean =>
+  env.CLAUDECODE === "1";
+
+export const resolveHeadless = (options: {
+  readonly headless: boolean | undefined;
+  readonly open: boolean | undefined;
+  readonly hasPlan: boolean;
+  readonly env: NodeJS.ProcessEnv;
+}): boolean =>
+  options.headless ??
+  (options.hasPlan && !options.open && isAgentCaller(options.env));
+
 const claudeFlags = (options: {
   readonly autoMode: boolean;
   readonly model: string | null;

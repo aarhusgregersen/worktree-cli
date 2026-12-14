@@ -14,7 +14,11 @@ import {
 } from "../core/launch.js";
 import { cloneDatabaseForWorktree } from "../core/lifecycle.js";
 import { resolvePlanText } from "../core/plan.js";
-import { claudeEnv, openSessionStore } from "../core/session.js";
+import {
+  claudeEnv,
+  openSessionStore,
+  resolveHeadless,
+} from "../core/session.js";
 import { buildWorktreeEnv } from "../core/terminal.js";
 import {
   addWorktree,
@@ -90,19 +94,30 @@ export const createAddCommand = (): Command =>
     )
     .option(
       "--headless",
-      "Run Claude with the plan in the background (no terminal); the session exits when done and can be resumed with `wtr attach`",
+      "Run Claude with the plan in the background (no terminal); the session exits when done and can be resumed with `wtr attach`. Default when called from a Claude Code session",
+    )
+    .option(
+      "--no-headless",
+      "Open a terminal for --plan even when called from a Claude Code session",
     )
     .option("--json", "Output as JSON")
     .action(async (branch: string, pathArg: string | undefined, options) => {
       await runCliAction<AddOutcome>({
         json: options.json ?? false,
         action: async (reporter) => {
-          if (options.headless && !options.plan && !options.planFile) {
+          const headless = resolveHeadless({
+            headless: options.headless,
+            open: options.open,
+            hasPlan: Boolean(options.plan || options.planFile),
+            env: process.env,
+          });
+          const headlessByDefault = headless && options.headless === undefined;
+          if (headless && !options.plan && !options.planFile) {
             throw new CliError("--headless requires --plan or --plan-file", {
               code: ErrorCode.INVALID_ARGUMENTS,
             });
           }
-          if (options.headless && options.open) {
+          if (headless && options.open) {
             throw new CliError("--headless cannot be combined with --open", {
               code: ErrorCode.INVALID_ARGUMENTS,
             });
@@ -265,7 +280,7 @@ export const createAddCommand = (): Command =>
 
           let session: AddJsonResult["session"];
           let sessionLog: string | undefined;
-          if (options.headless) {
+          if (headless) {
             progress.start("Starting headless Claude session");
             const started = sessions.start({
               worktreePath,
@@ -282,6 +297,11 @@ export const createAddCommand = (): Command =>
             });
             if (!started.ok) throw started.error;
             progress.stop(pc.green("Claude session started"));
+            if (headlessByDefault) {
+              reporter.info(
+                "Headless because wtr was called from a Claude Code session; pass --no-headless to open a terminal instead.",
+              );
+            }
             session = {
               sessionId: started.value.sessionId,
               pid: started.value.pid,
@@ -290,7 +310,7 @@ export const createAddCommand = (): Command =>
           }
 
           const shouldLaunch =
-            !options.headless &&
+            !headless &&
             Boolean(options.open || options.plan || options.planFile);
           const launch = shouldLaunch
             ? await prepareLaunchSpec({

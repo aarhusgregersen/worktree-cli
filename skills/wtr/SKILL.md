@@ -17,7 +17,8 @@ argument-hint: [subcommand or question]
 2. **Never use raw `git worktree`** — always use `wtr` which wraps it with env setup and structured output.
 3. **`wtr add` must run from the main worktree** — it will refuse to run from inside a non-main worktree.
 4. **Always use `--open` or `--plan` when creating worktrees from an existing session** — when the user asks you to spin up a worktree for a task, always include `--open` (for interactive Claude) or `--plan` (to delegate with instructions). This opens a new terminal automatically so the user can seamlessly continue in the new worktree without manual steps. Omit these flags only when the user explicitly says they don't want a terminal opened.
-5. **Handoff after opening Claude in a worktree** — After running `wtr add --open`, `wtr add --plan`, `wtr open --claude`, or `wtr open --plan`, the task has been delegated to the new terminal. Do NOT continue implementing the delegated task. Inform the user that work has been handed off (include branch name and path) and ask if there's anything else to work on.
+5. **`--plan` is headless when you are an agent** — called from a Claude Code session (`CLAUDECODE=1`), `wtr add --plan` starts the delegated Claude in the background instead of opening a terminal; it exits when done. Check it with `wtr status`, resume it with `wtr attach <id>`. Pass `--no-headless` only when the user wants a terminal window.
+6. **Handoff after opening Claude in a worktree** — After running `wtr add --open`, `wtr add --plan`, `wtr open --claude`, or `wtr open --plan`, the task has been delegated to the new terminal. Do NOT continue implementing the delegated task. Inform the user that work has been handed off (include branch name and path) and ask if there's anything else to work on.
 
 ## Am I in a Worktree?
 

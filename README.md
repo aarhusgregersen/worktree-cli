@@ -343,6 +343,10 @@ wtr attach feature-auth --message "Also cover refresh"  # continue headless as a
 wtr attach feature-auth                                 # step in interactively
 ```
 
+- When wtr is called from a Claude Code session (`CLAUDECODE=1` in the
+  environment), `--plan`/`--plan-file` is headless by default, so agents can
+  delegate to agents without opening windows on your screen. Pass
+  `--no-headless` to open a terminal anyway; `--open` is never made headless.
 - `--headless` needs `--plan` or `--plan-file`, and cannot be combined with
   `--open`. `--model` is honoured and reused on every resume.
 - Permissions follow `terminal.autoMode`, as for interactive launches: `true`
